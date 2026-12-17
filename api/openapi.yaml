@@ -1,0 +1,353 @@
+openapi: 3.0.3
+info:
+  title: Семья. Лимиты
+  version: 1.0.0
+  description: 'family_service: оформление заказа с проверкой лимита. Составлено по docs/09-backend-spec.md.'
+tags:
+- name: Внутренние методы
+  description: Вызывает только order_service, через API Gateway не публикуются
+- name: Методы для приложения
+paths:
+  /v1/limits/reserve:
+    post:
+      tags:
+      - Внутренние методы
+      summary: Зарезервировать лимит
+      description: Определяет роль и плательщика, проверяет остаток и резервирует сумму одной транзакцией.
+        orderId — ключ идемпотентности.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - orderId
+              - userId
+              - amount
+              properties:
+                orderId:
+                  type: string
+                  minLength: 1
+                  example: ord_8841
+                userId:
+                  type: string
+                  minLength: 1
+                  maxLength: 20
+                  example: u_2048
+                amount:
+                  type: number
+                  minimum: 0
+                  exclusiveMinimum: true
+                  description: Рубли, больше 0, не больше двух знаков после запятой
+      responses:
+        '200':
+          description: Резерв создан или лимит не применяется
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - payerUserId
+                - limit
+                - remaining
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - reserved
+                    - no_limit
+                  payerUserId:
+                    type: string
+                  limit:
+                    type: number
+                    nullable: true
+                  remaining:
+                    type: number
+                    nullable: true
+              example:
+                status: reserved
+                payerUserId: u_1024
+                limit: 5000
+                remaining: 2700
+        '400':
+          description: недопустимое значение параметра
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: лимит не задан; лимит превышен (с remaining и exceededBy); резерв по заказу отменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: внутренняя ошибка сервиса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: X-Request-Id
+        in: header
+        required: false
+        schema:
+          type: string
+        description: Идентификатор запроса для поиска в логах
+  /v1/limits/confirm:
+    post:
+      tags:
+      - Внутренние методы
+      summary: Подтвердить расход
+      description: Переводит резерв в расход после оплаты. Идемпотентен.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - orderId
+              properties:
+                orderId:
+                  type: string
+                  minLength: 1
+                  example: ord_8841
+      responses:
+        '200':
+          description: Подтверждено или лимит не применялся
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - remaining
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - confirmed
+                    - no_limit
+                  remaining:
+                    type: number
+                    nullable: true
+        '400':
+          description: недопустимое значение параметра
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: резерв по заказу отменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: внутренняя ошибка сервиса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/limits/cancel:
+    post:
+      tags:
+      - Внутренние методы
+      summary: Снять резерв
+      description: Освобождает сумму, если оплата не прошла. Идемпотентен.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - orderId
+              properties:
+                orderId:
+                  type: string
+                  minLength: 1
+                  example: ord_8841
+                reason:
+                  type: string
+                  description: payment_failed — записывается событие «ошибка списания»
+                  example: payment_failed
+      responses:
+        '200':
+          description: Резерв снят или лимит не применялся
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - remaining
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - cancelled
+                    - no_limit
+                  remaining:
+                    type: number
+                    nullable: true
+        '400':
+          description: недопустимое значение параметра
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: списание уже подтверждено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: внутренняя ошибка сервиса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/limits/refund:
+    post:
+      tags:
+      - Внутренние методы
+      summary: Вернуть сумму в остаток
+      description: Отмена оплаченного заказа или возврат товара. refundId — ключ идемпотентности.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - orderId
+              - refundId
+              - amount
+              properties:
+                orderId:
+                  type: string
+                  minLength: 1
+                  example: ord_8841
+                refundId:
+                  type: string
+                  minLength: 1
+                amount:
+                  type: number
+                  minimum: 0
+                  exclusiveMinimum: true
+                  description: Рубли, больше 0, не больше двух знаков после запятой
+      responses:
+        '200':
+          description: Сумма возвращена или лимит не применялся
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - remaining
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - refunded
+                    - no_limit
+                  remaining:
+                    type: number
+                    nullable: true
+        '400':
+          description: недопустимое значение параметра
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: сумма возврата больше суммы заказа; расход ещё не подтверждён; резерв по заказу
+            отменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: внутренняя ошибка сервиса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/limits/balance:
+    get:
+      tags:
+      - Методы для приложения
+      summary: Получить остаток лимита
+      description: Фронт вызывает через API Gateway. Клиент определяется по токену; Gateway передаёт в
+        family_service заголовок X-User-Id.
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Данные лимита
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - applies
+                - limit
+                - spent
+                - remaining
+                properties:
+                  applies:
+                    type: boolean
+                  limit:
+                    type: number
+                    nullable: true
+                  spent:
+                    type: number
+                    nullable: true
+                  remaining:
+                    type: number
+                    nullable: true
+              example:
+                applies: true
+                limit: 5000
+                spent: 1200
+                remaining: 3800
+        '401':
+          description: токен недействителен; не передан идентификатор клиента
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: внутренняя ошибка сервиса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+        remaining:
+          type: number
+          description: Только для «лимит превышен»
+        exceededBy:
+          type: number
+          description: Только для «лимит превышен»
